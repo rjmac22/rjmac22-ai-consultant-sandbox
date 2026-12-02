@@ -1,5 +1,8 @@
 name: Workers AI pilot verification
 on:
+  push:
+    branches: [review/workers-ai-pilot-20261202]
+    paths: ['gateway-review/**', '.github/workflows/workers-ai-pilot.yml']
   pull_request:
     branches: [review/command-gateway-p0-v2-20261125]
     paths: ['gateway-review/**', '.github/workflows/workers-ai-pilot.yml']
