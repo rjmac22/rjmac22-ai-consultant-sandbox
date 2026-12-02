@@ -15,6 +15,7 @@ PATH = '/v1/task'
 
 
 def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.monotonic):
+    """Preflight errors propagate; factory and clock are trusted test hooks."""
     body = encode_task(task_id, prompt)
     if type(secret) is not str or re.fullmatch(r'[a-f0-9]{64}', secret) is None:
         raise ValueError('invalid scoped credential')
@@ -37,10 +38,28 @@ def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.
             return unknown('deadline')
         if response.status not in (200, 502):
             return unknown('http_status')
-        if response.getheader('Content-Encoding', 'identity').lower() != 'identity':
+        headers = response.getheaders()
+        def values(name):
+            return [v.strip().lower() for k, v in headers if k.lower() == name]
+        enc = values('content-encoding')
+        if enc not in ([], ['identity']):
             return unknown('response_encoding')
-        if response.getheader('Content-Type', '').split(';', 1)[0].strip().lower() != 'application/json':
+        types = values('content-type')
+        if len(types) != 1 or not re.fullmatch(r'application/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?', types[0]):
             return unknown('response_type')
+        lengths = values('content-length')
+        transfers = values('transfer-encoding')
+        expected = None
+        if transfers == ['chunked'] and not lengths:
+            # The standard library validates the chunk stream; no retry.
+            if not response.chunked:
+                return unknown('response_framing')
+        elif not transfers and len(lengths) == 1 and re.fullmatch(r'[0-9]{1,10}', lengths[0]):
+            expected = int(lengths[0])
+            if expected > MAX_RESPONSE:
+                return unknown('response_size')
+        else:
+            return unknown('response_framing')
         chunks = bytearray()
         while True:
             if clock() >= deadline:
@@ -53,6 +72,8 @@ def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.
             chunks.extend(chunk)
             if len(chunks) > MAX_RESPONSE:
                 return unknown('response_size')
+        if expected is not None and len(chunks) != expected:
+            return unknown('response_framing')
         return decode_result(task_id, response.status, bytes(chunks))
     except (OSError, http.client.HTTPException, ValueError):
         return unknown('transport_uncertain')
@@ -60,5 +81,6 @@ def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.
         if conn is not None:
             try:
                 conn.close()
-            except OSError:
+            except Exception:
+                # Do not mask an already determined result with cleanup failure.
                 pass
