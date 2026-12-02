@@ -19,5 +19,5 @@ jobs:
       - run: node --version
       - run: node --experimental-sqlite --test gateway-review/test.mjs gateway-review/workers-ai.test.mjs
 
-      - run: node --experimental-sqlite --test provider-module/test.mjs provider-module/edge.mjs provider-module/scoped-test.mjs provider-module/entrypoint-test.mjs
+      - run: node --experimental-sqlite --test provider-module/test.mjs provider-module/edge.mjs provider-module/scoped-test.mjs provider-module/entrypoint-test.mjs provider-module/recovery-test.mjs
       - run: python3 -m unittest discover -s provider-module -p 'test_*.py'
