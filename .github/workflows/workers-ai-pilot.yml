@@ -1,0 +1,23 @@
+name: Workers AI pilot verification
+on:
+  push:
+    branches: [review/workers-ai-pilot-20261202]
+    paths: ['gateway-review/**', 'provider-module/**', '.github/workflows/workers-ai-pilot.yml']
+  pull_request:
+    branches: [review/command-gateway-p0-v2-20261125]
+    paths: ['gateway-review/**', 'provider-module/**', '.github/workflows/workers-ai-pilot.yml']
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node --version
+      - run: node --experimental-sqlite --test gateway-review/test.mjs gateway-review/workers-ai.test.mjs
+
+      - run: node --experimental-sqlite --test provider-module/test.mjs provider-module/edge.mjs provider-module/scoped-test.mjs provider-module/entrypoint-test.mjs provider-module/recovery-test.mjs
+      - run: python3 -m unittest discover -s provider-module -p 'test_*.py'

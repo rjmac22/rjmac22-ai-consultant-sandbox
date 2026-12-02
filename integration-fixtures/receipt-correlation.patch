@@ -1,0 +1,13 @@
+--- a/offline_reliability/client.py
++++ b/offline_reliability/client.py
+@@ -611,6 +611,10 @@
+         return _SendOutcome(True, receipt=receipt)
+ 
+     def _apply_receipt(self, entry: Dict[str, Any], receipt: Receipt) -> None:
++        if (not isinstance(receipt, Receipt)
++                or receipt.assignment_id != entry["assignment_id"]
++                or receipt.task_id != entry["task_id"]):
++            raise StateStoreError("outbox receipt identity mismatch")
+         terminal_state = receipt.terminal_state
+         with self.store.transaction():
+             self._maybe_fault("store.update_outbox", assignment_id=entry["assignment_id"])

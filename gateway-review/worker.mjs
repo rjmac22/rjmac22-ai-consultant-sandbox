@@ -1,3 +1,4 @@
+import {runWorkersAI} from './workers-ai.mjs';
 const enc = new TextEncoder();
 const MAX_BODY = 32768;
 const MAX_COMMAND = 2000;
@@ -87,7 +88,7 @@ async function recover(env,send,clock){
 }
 
 export function makeWorker({send=fetch,clock=()=>Math.floor(Date.now()/1000)}={}){
-  return {async scheduled(_event,env,ctx){ctx.waitUntil(recover(env,send,clock));}, async fetch(request,env,ctx){
+  return {async scheduled(_event,env,ctx){ctx.waitUntil((async()=>{await recover(env,send,clock); await runWorkersAI(env,send,clock);})());}, async fetch(request,env,ctx){
     if(new URL(request.url).pathname!=='/slack/events' || request.method!=='POST') return response(404);
     if(!env.SLACK_SIGNING_SECRET || !env.SLACK_TEAM_ID || !env.SLACK_APP_ID || !env.SLACK_CHANNEL_ID || !env.SLACK_OWNER_ID) return response(503);
     try {
