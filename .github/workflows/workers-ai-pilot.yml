@@ -20,3 +20,4 @@ jobs:
       - run: node --experimental-sqlite --test gateway-review/test.mjs gateway-review/workers-ai.test.mjs
 
       - run: node --test provider-module/test.mjs provider-module/edge.mjs
+      - run: python3 -m unittest discover -s provider-module -p 'test_client.py'
