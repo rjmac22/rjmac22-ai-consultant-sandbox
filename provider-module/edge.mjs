@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './worker.mjs';
+import {makeWorker} from './worker.mjs';
+// Parser and model unit tests only, never a deployable entrypoint.
+const worker=makeWorker(async()=>true);
 const secret='a'.repeat(64), model='@cf/openai/gpt-oss-120b';
 const answer=(content='ok',finish_reason='stop')=>({model,choices:[{finish_reason,message:{content}}]});
 function fixture(result=answer()){let n=0;const env={TASK_SECRET:secret,TASK_ENABLED:'true',PLAN_VERIFIED:'free',AI:{run:async()=>{n++;return result}}};return {env,calls:()=>n};}
