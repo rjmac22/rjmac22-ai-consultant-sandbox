@@ -57,5 +57,6 @@ export function makeWorker(admit) {
 };
 }
 
-// Historical manual pilot only; do not deploy for unattended dispatch.
-export default makeWorker(async()=>true);
+// No manual inference entrypoint in the candidate. Only scoped-worker.mjs
+// can serve an approved task. Accidental deployment of this module denies all.
+export default {async fetch(){return json({error:'scoped_entrypoint_required'},503);}};
