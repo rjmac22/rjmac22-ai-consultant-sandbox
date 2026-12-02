@@ -15,5 +15,7 @@ CREATE TABLE IF NOT EXISTS provider_task_approval (
  used_milli INTEGER NOT NULL CHECK(typeof(used_milli)='integer' AND used_milli>=0),
  reserved_milli INTEGER NOT NULL CHECK(typeof(reserved_milli)='integer' AND reserved_milli>0),
  evidence_sha256 TEXT NOT NULL CHECK(length(evidence_sha256)=64 AND evidence_sha256 NOT GLOB '*[^0-9a-f]*'),
+ outcome_json TEXT,
+ CHECK(outcome_json IS NULL OR (state='claimed' AND length(outcome_json)<=65536)),
  CHECK(used_milli+reserved_milli=10000000)
 );
