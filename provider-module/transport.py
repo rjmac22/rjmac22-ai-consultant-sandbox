@@ -3,6 +3,7 @@
 No scheduling, credential storage, or launch authority. Caller must hold a
 committed reservation, enforce entitlement and obtain a scoped credential.
 """
+import hashlib
 import http.client
 import re
 import ssl
@@ -17,6 +18,22 @@ PATH = '/v1/task'
 def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.monotonic):
     """Preflight errors propagate; factory and clock are trusted test hooks."""
     body = encode_task(task_id, prompt)
+    return _exchange(task_id, secret, 'POST', PATH, body, {}, connection_factory, clock)
+
+
+def recover_once(task_id, prompt, receipt_secret, *, connection_factory=None, clock=time.monotonic):
+    """Read the receipt for the original durable task; never submit inference.
+
+    Caller must supply the original approved ID/prompt from trusted state and
+    an independently authorised receipt credential. Unknown means unresolved.
+    """
+    encode_task(task_id, prompt)
+    digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()
+    return _exchange(task_id, receipt_secret, 'GET', '/v1/receipt/' + task_id,
+                     None, {'X-Task-SHA256': digest}, connection_factory, clock)
+
+
+def _exchange(task_id, secret, method, path, body, extra_headers, connection_factory, clock):
     if type(secret) is not str or re.fullmatch(r'[a-f0-9]{64}', secret) is None:
         raise ValueError('invalid scoped credential')
     def unknown(reason):
@@ -26,9 +43,10 @@ def submit_once(task_id, prompt, secret, *, connection_factory=None, clock=time.
     try:
         factory = connection_factory or http.client.HTTPSConnection
         conn = factory(HOST, port=443, timeout=60, context=ssl.create_default_context())
-        conn.request('POST', PATH, body=body, headers={
+        conn.request(method, path, body=body, headers={
             'Authorization': 'Bearer ' + secret,
-            'Content-Type': 'application/json', 'Accept': 'application/json',
+            **({'Content-Type': 'application/json'} if method == 'POST' else {}),
+            'Accept': 'application/json', **extra_headers,
             'Accept-Encoding': 'identity', 'Connection': 'close',
         })
         # No redirect or retry. Deadline checks supplement socket timeouts;
