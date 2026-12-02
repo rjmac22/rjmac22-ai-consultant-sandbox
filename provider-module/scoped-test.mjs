@@ -10,7 +10,7 @@ function fixture(t,expiry=Math.floor(Date.now()/1000)+300,enabled=1){
  const now=Math.floor(Date.now()/1000), day=Math.floor(now/86400);
  const db=new DatabaseSync(':memory:'); t.after(()=>db.close());
  db.exec(readFileSync(new URL('./scoped-approval.sql',import.meta.url),'utf8'));
- db.prepare("INSERT INTO provider_task_approval VALUES(1,?,?,?,?,'approved',NULL,?,?,?,?,?)").run('t1',hash('test'),Math.min(expiry,(day+1)*86400),enabled,day,now,50000,9950000,hash('synthetic evidence'));
+ db.prepare("INSERT INTO provider_task_approval(slot,task_id,prompt_sha256,expires_at,enabled,state,claimed_at,quota_day,observed_at,used_milli,reserved_milli,evidence_sha256) VALUES(1,?,?,?,?,'approved',NULL,?,?,?,?,?)").run('t1',hash('test'),Math.min(expiry,(day+1)*86400),enabled,day,now,50000,9950000,hash('synthetic evidence'));
  let calls=0;
  const env={TASK_SECRET:secret,TASK_ENABLED:'true',PLAN_VERIFIED:'free',DB:{prepare:sql=>({bind:(...args)=>({run:async()=>({meta:{changes:Number(db.prepare(sql).run(...args).changes)}})})})},AI:{run:async()=>{calls++;return {model:'@cf/openai/gpt-oss-120b',choices:[{finish_reason:'stop',message:{content:'ok'}}]}}}};
  return {env,calls:()=>calls,db};
@@ -46,4 +46,34 @@ test('unknown outcome keeps full reservation and claim',async t=>{
  const row=f.db.prepare('SELECT state,used_milli,reserved_milli FROM provider_task_approval').get();
  assert.equal(row.state,'claimed');assert.equal(row.used_milli,50000);assert.equal(row.reserved_milli,9950000);
  assert.equal((await worker.fetch(req(),f.env)).status,409);
+});
+test('successful result persisted before delivery; missing usage not zero',async t=>{
+ const f=fixture(t), response=await worker.fetch(req(),f.env);
+ assert.equal(response.status,200);
+ const body=await response.json();
+ const row=f.db.prepare('SELECT outcome_json,state,reserved_milli FROM provider_task_approval').get();
+ assert.deepEqual(JSON.parse(row.outcome_json),body);
+ assert.equal(row.state,'claimed'); assert.equal(row.reserved_milli,9950000);
+ assert.equal(Object.hasOwn(body.usage,'neurons'),false);
+});
+test('provider exception persists unknown without releasing reservation',async t=>{
+ const f=fixture(t);f.env.AI.run=async()=>{throw Error('synthetic')};
+ assert.equal((await worker.fetch(req(),f.env)).status,502);
+ const row=f.db.prepare('SELECT outcome_json,reserved_milli FROM provider_task_approval').get();
+ assert.deepEqual(JSON.parse(row.outcome_json),{id:'t1',status:'unknown',retry:false});
+ assert.equal(row.reserved_milli,9950000);
+});
+test('receipt commit failure and lost commit acknowledgement never retry inference',async t=>{
+ for(const committed of [false,true]){
+  const f=fixture(t),original=f.env.DB;
+  f.env.DB={prepare:sql=>({bind:(...args)=>({run:async()=>{
+   if(!sql.includes('SET outcome_json=')) return original.prepare(sql).bind(...args).run();
+   if(committed) await original.prepare(sql).bind(...args).run();
+   throw Error('synthetic receipt failure');
+  }})})};
+  const r=await worker.fetch(req(),f.env);assert.equal(r.status,502);assert.equal((await r.json()).status,'unknown');
+  const row=f.db.prepare('SELECT outcome_json,state,reserved_milli FROM provider_task_approval').get();
+  assert.equal(row.outcome_json!==null,committed);assert.equal(row.state,'claimed');assert.equal(row.reserved_milli,9950000);
+  f.env.DB=original;assert.equal((await worker.fetch(req(),f.env)).status,409);assert.equal(f.calls(),1);
+ }
 });
