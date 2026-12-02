@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker from './worker.mjs';
+import {makeWorker} from './worker.mjs';
+// Parser and model unit tests only, never a deployable entrypoint.
+const worker=makeWorker(async()=>true);
 const secret='a'.repeat(64), model='@cf/openai/gpt-oss-120b';
 const make=()=>{let calls=0;const env={TASK_SECRET:secret,TASK_ENABLED:'true',PLAN_VERIFIED:'free',AI:{async run(m,p){calls++;assert.equal(m,model);assert.equal(p.max_tokens,2048);assert.equal(p.tools,undefined);return {model,choices:[{finish_reason:'stop',message:{content:'answer'}}],usage:{neurons:1}};}}};return {env,calls:()=>calls};};
 const req=(task={id:'t1',prompt:'test'},auth=secret,path='/v1/task')=>new Request('https://example.invalid'+path,{method:'POST',headers:{authorization:`Bearer ${auth}`,'content-type':'application/json'},body:JSON.stringify(task)});
