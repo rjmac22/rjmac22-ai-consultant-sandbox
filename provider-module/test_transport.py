@@ -13,8 +13,9 @@ class Response:
         self.body = body
         self.status = status
         self.headers = {'Content-Type':'application/json'} if headers is None else headers
-    def getheader(self, name, default=None):
-        return self.headers.get(name, default)
+        self.headers['Content-Length'] = str(len(body))
+    def getheaders(self):
+        return list(self.headers.items())
     def read1(self, size):
         result, self.body = self.body[:size], self.body[size:]
         return result
