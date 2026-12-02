@@ -39,7 +39,7 @@ function answerOf(result) {
 }
 
 export async function runWorkersAI(env, send, clock) {
-  if (!await active(env, clock())) return 'disabled';
+  if (!await active(env, clock)) return 'disabled';
   const id = env.WORKERS_AI_APPROVED_EVENT;
   const item = (await env.DB.prepare(
     "SELECT event_id,channel,thread_ts FROM command_inbox WHERE event_id=? AND command=? AND channel=? AND receipt_state='sent'"
@@ -47,15 +47,15 @@ export async function runWorkersAI(env, send, clock) {
   if (!item || !/^\d{10}\.\d{6}$/.test(item.thread_ts)) return 'pending';
   // A singleton durable record imposes one lifetime attempt for this pilot.
   // A crash after claim is intentionally not retried.
-  if (!await active(env, clock())) return 'disabled';
+  if (!await active(env, clock)) return 'disabled';
   const claim = await env.DB.prepare(
     "INSERT OR IGNORE INTO workers_ai_pilot(slot,event_id,state,updated_at) SELECT 1,?,'claimed',? WHERE EXISTS (SELECT 1 FROM workers_ai_control WHERE slot=1 AND enabled=1)"
   ).bind(id,clock()).run();
   if (changes(claim) !== 1) return 'already-attempted';
   const transition = async (from,to) => changes(await env.DB.prepare(
-    "UPDATE workers_ai_pilot SET state=?,updated_at=? WHERE slot=1 AND event_id=? AND state=?"
-  ).bind(to,clock(),id,from).run()) === 1;
-  if (!await active(env, clock())) {
+    "UPDATE workers_ai_pilot SET state=?,updated_at=? WHERE slot=1 AND event_id=? AND state=? AND (? != 'publishing' OR EXISTS (SELECT 1 FROM workers_ai_control WHERE slot=1 AND enabled=1))"
+  ).bind(to,clock(),id,from,to).run()) === 1;
+  if (!await active(env, clock)) {
     await transition('claimed','blocked'); return 'blocked';
   }
   let result;
@@ -71,9 +71,9 @@ export async function runWorkersAI(env, send, clock) {
     await transition('claimed','uncertain'); return 'uncertain';
   } finally { clearTimeout(timer); }
   if (!await transition('claimed','ready')) return 'uncertain';
-  if (!await active(env, clock())) return 'ready';
+  if (!await active(env, clock)) return 'ready';
   if (!await transition('ready','publishing')) return 'uncertain';
-  if (!configured(env, clock())) {
+  if (!await active(env, clock)) {
     await transition('publishing','blocked'); return 'blocked';
   }
   try {
