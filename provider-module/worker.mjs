@@ -1,12 +1,13 @@
 const MODEL = '@cf/openai/gpt-oss-120b';
 const MAX_BYTES = 4096;
+const MAX_OUTPUT = 2048;
 const json = (body, status=200) => Response.json(body, {status, headers:{'cache-control':'no-store'}});
 
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path !== '/v1/task' || request.method !== 'POST') return json({error:'not_found'},404);
-    if (!/^[a-f0-9]{64}$/.test(env.TASK_SECRET || '') ||
+    if (!/^[a-f0-9]{64}(?![\s\S])/.test(env.TASK_SECRET || '') ||
         request.headers.get('authorization') !== `Bearer ${env.TASK_SECRET}`)
       return json({error:'unauthorized'},401);
     if (env.TASK_ENABLED !== 'true' || env.PLAN_VERIFIED !== 'free') return json({error:'disabled'},503);
@@ -25,20 +26,27 @@ export default {
     } catch { return json({error:'invalid_body'},400); }
     finally { reader.releaseLock(); }
     if (!task || typeof task !== 'object' || Array.isArray(task) || Object.keys(task).length!==2 ||
-        typeof task.id!=='string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(task.id) ||
+        typeof task.id!=='string' || !/^[a-zA-Z0-9_-]{1,64}(?![\s\S])/.test(task.id) ||
         typeof task.prompt!=='string' || !task.prompt.trim() || task.prompt.length>2000)
       return json({error:'invalid_task'},400);
     if (typeof env.AI?.run!=='function') return json({error:'binding_missing'},503);
     // Manual synthetic/public-data pilot. No tools, writes, fallback or automatic retry.
     try {
-      const result=await env.AI.run(MODEL,{messages:[{role:'user',content:task.prompt}],max_tokens:512,stream:false});
+      const result=await env.AI.run(MODEL,{messages:[{role:'user',content:task.prompt}],max_tokens:MAX_OUTPUT,stream:false});
       const choice=result?.choices?.[0];
-      if(result?.model!==MODEL || result?.error || result?.errors?.length || result?.success===false || result?.choices?.length!==1 ||
-         choice?.finish_reason!=='stop' || choice?.message?.tool_calls?.length || choice?.message?.function_call || choice?.message?.refusal ||
-         typeof choice?.message?.content!=='string' || choice.message.content.length>8192)
-        return json({id:task.id,status:'unverified_response',retry:false},502);
-      const u=result.usage || {};
-      return json({id:task.id,status:'complete',model:MODEL,answer:choice.message.content,usage:{prompt_tokens:u.prompt_tokens,completion_tokens:u.completion_tokens,neurons:u.neurons}});
+      const u=result?.usage || {};
+      const usage=Object.fromEntries(['prompt_tokens','completion_tokens','neurons'].filter(k=>typeof u[k]==='number' && Number.isFinite(u[k]) && u[k]>=0).map(k=>[k,u[k]]));
+      let reason;
+      if(result?.error || result?.errors?.length || result?.success===false) reason='provider_error';
+      else if(result?.model!==MODEL) reason='model_mismatch';
+      else if(!Array.isArray(result?.choices) || result.choices.length!==1) reason='unexpected_choices';
+      else if(choice?.finish_reason==='length') reason='output_limit';
+      else if(choice?.finish_reason!=='stop') reason='unexpected_finish';
+      else if(choice?.message?.tool_calls?.length || choice?.message?.function_call || choice?.message?.refusal) reason='non_answer';
+      else if(typeof choice?.message?.content!=='string' || !choice.message.content.trim()) reason='empty_answer';
+      else if(choice.message.content.length>8192) reason='answer_too_large';
+      if(reason) return json({id:task.id,status:'unverified_response',reason,usage,retry:false},502);
+      return json({id:task.id,status:'complete',model:MODEL,answer:choice.message.content,usage});
     } catch { return json({id:task.id,status:'unknown',retry:false},502); }
   }
 };
