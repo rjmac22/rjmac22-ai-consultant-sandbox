@@ -2,4 +2,5 @@
 // mandatory durable approval. The legacy manual entrypoint remains disabled.
 import {makeWorker} from './worker.mjs';
 import {claimApprovedTask} from './scoped-admission.mjs';
-export default makeWorker(claimApprovedTask);
+import {recordOutcome} from './scoped-outcome.mjs';
+export default makeWorker(claimApprovedTask, recordOutcome);
