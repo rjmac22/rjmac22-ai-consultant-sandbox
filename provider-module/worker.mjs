@@ -3,7 +3,9 @@ const MAX_BYTES = 4096;
 const MAX_OUTPUT = 2048;
 const json = (body, status=200) => Response.json(body, {status, headers:{'cache-control':'no-store'}});
 
-export default {
+export function makeWorker(admit) {
+  if (typeof admit !== 'function') throw new TypeError('admission required');
+  return {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path !== '/v1/task' || request.method !== 'POST') return json({error:'not_found'},404);
@@ -30,7 +32,10 @@ export default {
         typeof task.prompt!=='string' || !task.prompt.trim() || task.prompt.length>2000)
       return json({error:'invalid_task'},400);
     if (typeof env.AI?.run!=='function') return json({error:'binding_missing'},503);
-    // Manual synthetic/public-data pilot. No tools, writes, fallback or automatic retry.
+    try {
+      if (!await admit(env, task)) return json({error:'not_approved_or_already_attempted'},409);
+    } catch { return json({error:'admission_uncertain'},503); }
+    // No tools, writes, fallback or automatic retry.
     try {
       const result=await env.AI.run(MODEL,{messages:[{role:'user',content:task.prompt}],max_tokens:MAX_OUTPUT,stream:false});
       const choice=result?.choices?.[0];
@@ -50,3 +55,7 @@ export default {
     } catch { return json({id:task.id,status:'unknown',retry:false},502); }
   }
 };
+}
+
+// Historical manual pilot only; do not deploy for unattended dispatch.
+export default makeWorker(async()=>true);
