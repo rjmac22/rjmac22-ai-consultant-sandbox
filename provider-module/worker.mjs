@@ -10,6 +10,7 @@ export function makeWorker(admit, record = async()=>true) {
     const path = new URL(request.url).pathname;
     if (path !== '/v1/task' || request.method !== 'POST') return json({error:'not_found'},404);
     if (!/^[a-f0-9]{64}(?![\s\S])/.test(env.TASK_SECRET || '') ||
+        env.TASK_SECRET === env.RECEIPT_SECRET ||
         request.headers.get('authorization') !== `Bearer ${env.TASK_SECRET}`)
       return json({error:'unauthorized'},401);
     if (env.TASK_ENABLED !== 'true' || env.PLAN_VERIFIED !== 'free') return json({error:'disabled'},503);
