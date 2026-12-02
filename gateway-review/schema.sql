@@ -21,3 +21,10 @@ CREATE TABLE IF NOT EXISTS workers_ai_pilot (
   updated_at INTEGER NOT NULL,
   reply_ts TEXT
 );
+
+-- Durable stop control, disabled on first creation; never reset the attempt row.
+CREATE TABLE IF NOT EXISTS workers_ai_control (
+  slot INTEGER PRIMARY KEY CHECK(slot=1),
+  enabled INTEGER NOT NULL DEFAULT 0 CHECK(enabled IN (0,1))
+);
+INSERT OR IGNORE INTO workers_ai_control(slot,enabled) VALUES(1,0);
