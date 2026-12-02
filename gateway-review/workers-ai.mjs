@@ -14,14 +14,32 @@ const configured = (env, now) => env.GATEWAY_ENABLED === 'true'
   && !!env.SLACK_CHANNEL_ID && !!env.SLACK_BOT_TOKEN
   && typeof env.AI?.run === 'function';
 
+const REPLY = 'Workers AI pilot: arithmetic fixture PASS (42). Model response verified for this fixture only.';
+const active = async (env, clock) => {
+  if (!configured(env, clock())) return false;
+  const result = await env.DB.prepare(
+    "SELECT enabled FROM workers_ai_control WHERE slot=1"
+  ).all();
+  return result.results.length === 1 && result.results[0].enabled === 1
+    && configured(env, clock());
+};
+
 function answerOf(result) {
+  if (!result || result.error || result.success === false || result.errors?.length) return null;
+  if (result.finish_reason != null && result.finish_reason !== 'stop') return null;
+  if (result.choices != null) {
+    if (!Array.isArray(result.choices) || result.choices.length !== 1 ||
+        result.choices[0]?.finish_reason !== 'stop' ||
+        result.choices[0]?.message?.tool_calls?.length) return null;
+    if (result.response != null && result.response !== result.choices[0]?.message?.content) return null;
+  }
   // Accept only recognized textual envelopes and the exact fixture answer.
   const answer = result?.response ?? result?.choices?.[0]?.message?.content;
   return typeof answer === 'string' && answer.trim() === '42' ? '42' : null;
 }
 
 export async function runWorkersAI(env, send, clock) {
-  if (!configured(env, clock())) return 'disabled';
+  if (!await active(env, clock())) return 'disabled';
   const id = env.WORKERS_AI_APPROVED_EVENT;
   const item = (await env.DB.prepare(
     "SELECT event_id,channel,thread_ts FROM command_inbox WHERE event_id=? AND command=? AND channel=? AND receipt_state='sent'"
@@ -29,15 +47,15 @@ export async function runWorkersAI(env, send, clock) {
   if (!item || !/^\d{10}\.\d{6}$/.test(item.thread_ts)) return 'pending';
   // A singleton durable record imposes one lifetime attempt for this pilot.
   // A crash after claim is intentionally not retried.
-  if (!configured(env, clock())) return 'disabled';
+  if (!await active(env, clock())) return 'disabled';
   const claim = await env.DB.prepare(
-    "INSERT OR IGNORE INTO workers_ai_pilot(slot,event_id,state,updated_at) VALUES(1,?,'claimed',?)"
+    "INSERT OR IGNORE INTO workers_ai_pilot(slot,event_id,state,updated_at) SELECT 1,?,'claimed',? WHERE EXISTS (SELECT 1 FROM workers_ai_control WHERE slot=1 AND enabled=1)"
   ).bind(id,clock()).run();
   if (changes(claim) !== 1) return 'already-attempted';
   const transition = async (from,to) => changes(await env.DB.prepare(
     "UPDATE workers_ai_pilot SET state=?,updated_at=? WHERE slot=1 AND event_id=? AND state=?"
   ).bind(to,clock(),id,from).run()) === 1;
-  if (!configured(env, clock())) {
+  if (!await active(env, clock())) {
     await transition('claimed','blocked'); return 'blocked';
   }
   let result;
@@ -53,7 +71,7 @@ export async function runWorkersAI(env, send, clock) {
     await transition('claimed','uncertain'); return 'uncertain';
   } finally { clearTimeout(timer); }
   if (!await transition('claimed','ready')) return 'uncertain';
-  if (!configured(env, clock())) return 'ready';
+  if (!await active(env, clock())) return 'ready';
   if (!await transition('ready','publishing')) return 'uncertain';
   if (!configured(env, clock())) {
     await transition('publishing','blocked'); return 'blocked';
@@ -63,12 +81,13 @@ export async function runWorkersAI(env, send, clock) {
       method:'POST',redirect:'error',signal:AbortSignal.timeout(8000),
       headers:{authorization:`Bearer ${env.SLACK_BOT_TOKEN}`,'content-type':'application/json'},
       body:JSON.stringify({channel:item.channel,thread_ts:item.thread_ts,
-        text:'Workers AI pilot: arithmetic fixture PASS (42). Model response verified for this fixture only.',
+        text:REPLY,
         unfurl_links:false,unfurl_media:false})
     });
     const body = await response.json();
     if (!response.ok || body.ok !== true || body.channel !== item.channel ||
-        !/^\d{10}\.\d{6}$/.test(body.ts || '')) throw Error('unverified reply');
+        !/^\d{10}\.\d{6}$/.test(body.ts || '') || body.message?.ts !== body.ts ||
+        body.message?.thread_ts !== item.thread_ts || body.message?.text !== REPLY) throw Error('unverified reply');
     const final = await env.DB.prepare(
       "UPDATE workers_ai_pilot SET state='posted',reply_ts=?,updated_at=? WHERE slot=1 AND event_id=? AND state='publishing'"
     ).bind(body.ts,clock(),id).run();
