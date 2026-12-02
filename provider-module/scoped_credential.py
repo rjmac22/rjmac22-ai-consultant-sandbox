@@ -10,6 +10,7 @@ import re
 import stat
 
 CREDENTIAL_NAME = 'workers-ai-task'
+RECEIPT_CREDENTIAL_NAME = 'workers-ai-receipt'
 
 
 class CredentialUnavailable(RuntimeError):
@@ -22,6 +23,15 @@ def load_scoped_credential(directory):
     Only for use inside the trusted broker. Do not log or persist the value.
     Python strings cannot be reliably erased; process isolation is required.
     """
+    return _load_fixed(directory, CREDENTIAL_NAME)
+
+
+def load_receipt_credential(directory):
+    """Read only the dedicated receipt credential; no inference fallback."""
+    return _load_fixed(directory, RECEIPT_CREDENTIAL_NAME)
+
+
+def _load_fixed(directory, name):
     dfd = fd = None
     try:
         if not isinstance(directory, str) or not os.path.isabs(directory):
@@ -31,7 +41,7 @@ def load_scoped_credential(directory):
         uid = os.geteuid()
         if d.st_uid not in (0, uid) or d.st_mode & 0o022:
             raise ValueError
-        fd = os.open(CREDENTIAL_NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
         f = os.fstat(fd)
         if (not stat.S_ISREG(f.st_mode) or f.st_uid not in (0, uid)
                 or f.st_mode & 0o077 or f.st_nlink != 1 or f.st_size != 64):
