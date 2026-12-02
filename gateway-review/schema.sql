@@ -12,3 +12,12 @@ CREATE TABLE IF NOT EXISTS command_inbox (
 );
 CREATE INDEX IF NOT EXISTS inbox_received ON command_inbox(received_at);
 CREATE INDEX IF NOT EXISTS inbox_receipt ON command_inbox(receipt_state, received_at);
+
+-- Single explicitly authorised synthetic provider attempt, in the existing D1.
+CREATE TABLE IF NOT EXISTS workers_ai_pilot (
+  slot INTEGER PRIMARY KEY CHECK(slot=1),
+  event_id TEXT NOT NULL UNIQUE REFERENCES command_inbox(event_id),
+  state TEXT NOT NULL CHECK(state IN ('claimed','ready','publishing','posted','blocked','uncertain')),
+  updated_at INTEGER NOT NULL,
+  reply_ts TEXT
+);
