@@ -3,7 +3,7 @@ const MAX_BYTES = 4096;
 const MAX_OUTPUT = 2048;
 const json = (body, status=200) => Response.json(body, {status, headers:{'cache-control':'no-store'}});
 
-export function makeWorker(admit) {
+export function makeWorker(admit, record = async()=>true) {
   if (typeof admit !== 'function') throw new TypeError('admission required');
   return {
   async fetch(request, env) {
@@ -35,7 +35,8 @@ export function makeWorker(admit) {
     try {
       if (!await admit(env, task)) return json({error:'not_approved_or_already_attempted'},409);
     } catch { return json({error:'admission_uncertain'},503); }
-    // No tools, writes, fallback or automatic retry.
+    // No tools, fallback or automatic retry. Persist outcome before delivery.
+    let body, status;
     try {
       const result=await env.AI.run(MODEL,{messages:[{role:'user',content:task.prompt}],max_tokens:MAX_OUTPUT,stream:false});
       const choice=result?.choices?.[0];
@@ -50,9 +51,13 @@ export function makeWorker(admit) {
       else if(choice?.message?.tool_calls?.length || choice?.message?.function_call || choice?.message?.refusal) reason='non_answer';
       else if(typeof choice?.message?.content!=='string' || !choice.message.content.trim()) reason='empty_answer';
       else if(choice.message.content.length>8192) reason='answer_too_large';
-      if(reason) return json({id:task.id,status:'unverified_response',reason,usage,retry:false},502);
-      return json({id:task.id,status:'complete',model:MODEL,answer:choice.message.content,usage});
+      if(reason) { body={id:task.id,status:'unverified_response',reason,usage,retry:false}; status=502; }
+      else { body={id:task.id,status:'complete',model:MODEL,answer:choice.message.content,usage}; status=200; }
+    } catch { body={id:task.id,status:'unknown',retry:false}; status=502; }
+    try {
+      if (!await record(env,task,body)) throw Error('receipt not confirmed');
     } catch { return json({id:task.id,status:'unknown',retry:false},502); }
+    return json(body,status);
   }
 };
 }
