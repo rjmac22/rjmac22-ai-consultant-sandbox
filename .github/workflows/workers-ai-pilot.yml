@@ -2,10 +2,10 @@ name: Workers AI pilot verification
 on:
   push:
     branches: [review/workers-ai-pilot-20261202]
-    paths: ['gateway-review/**', '.github/workflows/workers-ai-pilot.yml']
+    paths: ['gateway-review/**', 'provider-module/**', '.github/workflows/workers-ai-pilot.yml']
   pull_request:
     branches: [review/command-gateway-p0-v2-20261125]
-    paths: ['gateway-review/**', '.github/workflows/workers-ai-pilot.yml']
+    paths: ['gateway-review/**', 'provider-module/**', '.github/workflows/workers-ai-pilot.yml']
 permissions:
   contents: read
 jobs:
@@ -18,3 +18,5 @@ jobs:
           persist-credentials: false
       - run: node --version
       - run: node --experimental-sqlite --test gateway-review/test.mjs gateway-review/workers-ai.test.mjs
+
+      - run: node --test provider-module/test.mjs provider-module/edge.mjs
